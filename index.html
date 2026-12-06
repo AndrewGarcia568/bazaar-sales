@@ -126,7 +126,13 @@ input {
     min-width: 80px;
 }
 
-.product-setup-table input { min-width: 120px; }
+.product-setup-table input { min-width: 100px; }
+.inventory-overview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0 18px; }
+.inventory-stat { background:var(--cream); border:1px solid var(--border); border-radius:10px; padding:14px; }
+.inventory-stat strong { display:block; color:var(--dark-brown); font-size:24px; margin-top:5px; }
+.inventory-stat span { color:#76675d; font-size:13px; }
+.product-stock { display:block; font-size:12px; margin-top:6px; font-weight:700; }
+.product-btn:disabled { opacity:.48; cursor:not-allowed; }
 
 .product-grid {
     display: grid;
@@ -353,11 +359,13 @@ input {
     <div class="card">
         <h2>📋 Product Setup</h2>
         <p class="note">
-            Enter the products you plan to sell and their selling prices.
-            These products and prices will appear as buttons on the sales page.
-            Prices are in Philippine pesos (₱).
+            Edit each product, its selling price, and the quantity you have available. Changes are applied to the sales product list only when you click Update Inventory. Stock is deducted automatically after checkout and restored if a transaction is deleted. Prices are in Philippine pesos (₱).
         </p>
 
+        <div class="inventory-overview" aria-live="polite">
+            <div class="inventory-stat"><span>Total Inventory Units</span><strong id="setupInventoryCount">0</strong></div>
+            <div class="inventory-stat"><span>Number of Products</span><strong id="setupProductCount">0</strong></div>
+        </div>
         <div class="table-container">
             <table class="product-setup-table">
                 <thead>
@@ -365,6 +373,7 @@ input {
                         <th style="width:60px">No.</th>
                         <th>Item Name</th>
                         <th>Price (₱)</th>
+                        <th>Stock Qty</th>
                         <th>Action</th>
                     </tr>
                 </thead>
@@ -376,8 +385,8 @@ input {
             <button class="secondary-btn" onclick="addProductRow()">
                 ➕ Add Product Row
             </button>
-            <button class="primary-btn" onclick="proceedToSales()">
-                Proceed to Sales →
+            <button class="primary-btn" onclick="updateInventory()">
+                Update Inventory
             </button>
         </div>
         <div class="status-message" id="setupMessage" role="status"></div>
@@ -512,6 +521,7 @@ input {
                     <tr>
                         <th>Product</th>
                         <th>Items Sold</th>
+                        <th>Stock Remaining</th>
                         <th>Total Sales</th>
                     </tr>
                 </thead>
@@ -578,7 +588,12 @@ input {
 const PRODUCT_KEY = "bazaarSalesMobileProductsV1";
 const SALES_KEY = "bazaarSalesMobileSalesV1";
 
-let products = loadJSON(PRODUCT_KEY, []);
+let products = loadJSON(PRODUCT_KEY, []).map(product => ({
+    ...product,
+    // Existing product records predate stock tracking; initialize them at zero
+    // so the user can enter a verified physical count before selling.
+    stock: Number.isInteger(Number(product.stock)) && product.stock !== undefined ? Number(product.stock) : 0
+}));
 
 let sales = loadJSON(SALES_KEY, []);
 let cart = [];
@@ -805,12 +820,12 @@ function renderProductSetup() {
         return;
     }
 
-    products.forEach(product => {
-        appendProductRow(product.name, product.price, product.id);
-    });
+    [...products].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+        .forEach(product => appendProductRow(product.name, product.price, product.id, Number.isInteger(product.stock) ? product.stock : 0));
+    updateInventoryOverview();
 }
 
-function appendProductRow(name = "", price = "", id = "") {
+function appendProductRow(name = "", price = "", id = "", stock = 0) {
     const body = document.getElementById("productSetupBody");
     const row = document.createElement("tr");
 
@@ -838,6 +853,9 @@ function appendProductRow(name = "", price = "", id = "") {
                 value="${price === "" ? "" : escapeHTML(price)}"
                 aria-label="Selling price"
             >
+        </td>
+        <td>
+            <input type="number" class="setup-stock" placeholder="0" min="0" step="1" value="${stock === "" ? 0 : escapeHTML(stock)}" aria-label="Stock quantity">
         </td>
         <td>
             <button
@@ -885,8 +903,9 @@ function readSetupRows() {
     for (const row of rows) {
         const name = row.querySelector(".setup-name").value.trim();
         const rawPrice = row.querySelector(".setup-price").value;
+        const rawStock = row.querySelector(".setup-stock").value;
 
-        if (!name && rawPrice === "") {
+        if (!name && rawPrice === "" && rawStock === "") {
             continue;
         }
 
@@ -926,6 +945,13 @@ function readSetupRows() {
 
         names.add(key);
 
+        const stock = Number(rawStock);
+        if (rawStock === "" || !Number.isInteger(stock) || stock < 0) {
+            appAlert("Please enter a whole-number stock quantity (zero or greater) for " + name + ".");
+            row.querySelector(".setup-stock").focus();
+            return null;
+        }
+
         const existingId = Number(row.dataset.id);
 
         result.push({
@@ -935,8 +961,8 @@ function readSetupRows() {
                     : nextProductId++,
 
             name: name,
-
-            price: Math.round(price * 100) / 100
+            price: Math.round(price * 100) / 100,
+            stock: stock
         });
     }
 
@@ -948,14 +974,39 @@ function readSetupRows() {
     return result;
 }
 
-function proceedToSales() {
+function getTotalInventory() {
+    return products.reduce((sum, product) => sum + Math.max(0, Number(product.stock) || 0), 0);
+}
+
+function getAvailableStock(productId) {
+    const product = products.find(item => item.id === productId);
+    if (!product) return 0;
+    const alreadyInCart = cart.filter(item => item.productId === productId)
+        .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+    return Math.max(0, (Number(product.stock) || 0) - alreadyInCart);
+}
+
+function updateInventoryOverview() {
+    const total = getTotalInventory();
+    const availableProducts = products.filter(product => (Number(product.stock) || 0) > 0).length;
+    const setupCount = document.getElementById("setupInventoryCount");
+    const setupProducts = document.getElementById("setupProductCount");
+    const salesCount = document.getElementById("salesInventoryCount");
+    const salesProducts = document.getElementById("salesAvailableProducts");
+    if (setupCount) setupCount.textContent = total;
+    if (setupProducts) setupProducts.textContent = products.length;
+    if (salesCount) salesCount.textContent = total;
+    if (salesProducts) salesProducts.textContent = availableProducts;
+}
+
+function updateInventory() {
     const updatedProducts = readSetupRows();
 
     if (!updatedProducts) {
         return;
     }
 
-    products = updatedProducts;
+    products = updatedProducts.map(product => ({ ...product, stock: Number.isInteger(product.stock) ? product.stock : 0 }));
 
     nextProductId = Math.max(
         nextProductId,
@@ -978,6 +1029,7 @@ function proceedToSales() {
 
     renderCart();
     renderProductButtons();
+    renderProductSetup();
     goToPage(2);
 }
 
@@ -1028,10 +1080,22 @@ async function addProductFromSales() {
         return;
     }
 
+    const stockInput = await appPrompt(
+        "Enter the available stock quantity for " + name + ":",
+        { title: "Set Starting Inventory", inputType: "number", placeholder: "0", confirmLabel: "Add Product" }
+    );
+    if (stockInput === null) return;
+    const stock = Number(stockInput);
+    if (stockInput.trim() === "" || !Number.isInteger(stock) || stock < 0) {
+        appAlert("Please enter a whole-number stock quantity (zero or greater).");
+        return;
+    }
+
     products.push({
         id: nextProductId++,
         name: name,
-        price: Math.round(price * 100) / 100
+        price: Math.round(price * 100) / 100,
+        stock: stock
     });
 
     saveProducts();
@@ -1058,10 +1122,12 @@ function renderProductButtons() {
         return;
     }
 
-    products.forEach(product => {
+    [...products].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })).forEach(product => {
         const button = document.createElement("button");
 
         button.type = "button";
+        const available = getAvailableStock(product.id);
+        button.disabled = available <= 0;
 
         button.className =
             "product-btn" +
@@ -1072,6 +1138,7 @@ function renderProductButtons() {
             <span class="product-price">
                 ${money(product.price)}
             </span>
+            <span class="product-stock">${available} in stock</span>
         `;
 
         button.onclick = () => selectProduct(product.id);
@@ -1080,6 +1147,7 @@ function renderProductButtons() {
     });
 
     updatePriceDisplay();
+    updateInventoryOverview();
 }
 
 function selectProduct(id) {
@@ -1090,10 +1158,11 @@ function selectProduct(id) {
 }
 
 function changeQuantity(amount) {
-    quantity = Math.max(1, quantity + amount);
-
+    const product = products.find(p => p.id === selectedProductId);
+    if (!product) return;
+    const available = getAvailableStock(product.id);
+    quantity = Math.max(1, Math.min(available, quantity + amount));
     document.getElementById("quantityDisplay").textContent = quantity;
-
     updatePriceDisplay();
 }
 
@@ -1109,8 +1178,10 @@ function updatePriceDisplay() {
         return;
     }
 
+    const available = getAvailableStock(product.id);
+    if (quantity > available) quantity = Math.max(1, available);
     display.textContent =
-        `${product.name} • ${money(product.price)} each • ` +
+        `${product.name} • ${money(product.price)} each • ${available} available • ` +
         `${quantity} item(s) = ${money(product.price * quantity)}`;
 }
 
@@ -1121,6 +1192,13 @@ function addToCart() {
 
     if (!product) {
         appAlert("Please select a product.");
+        return;
+    }
+
+    const available = getAvailableStock(product.id);
+    if (quantity > available || available <= 0) {
+        appAlert(`Only ${available} unit(s) of ${product.name} are available to add.`);
+        renderProductButtons();
         return;
     }
 
@@ -1232,17 +1310,27 @@ function updateCartQuantity(index, change) {
     const nextQuantity = Number(item.quantity) + Number(change);
     // Keep cart quantities at one or more; use Remove to delete a line.
     if (nextQuantity < 1) return;
+    const product = products.find(p => p.id === item.productId);
+    const otherCartQuantity = cart.reduce((sum, cartItem, cartIndex) =>
+        sum + (cartIndex !== index && cartItem.productId === item.productId ? Number(cartItem.quantity) || 0 : 0), 0);
+    const stockLimit = Math.max(0, (Number(product?.stock) || 0) - otherCartQuantity);
+    if (nextQuantity > stockLimit) {
+        appAlert(`Only ${stockLimit} additional unit(s) of ${item.product} are available for this cart line.`);
+        return;
+    }
 
     item.quantity = nextQuantity;
     item.total = Math.round(
         item.quantity * Number(item.price) * 100
     ) / 100;
     renderCart();
+    renderProductButtons();
 }
 
 function removeFromCart(index) {
     cart.splice(index, 1);
     renderCart();
+    renderProductButtons();
 }
 
 function selectPayment(payment) {
@@ -1283,6 +1371,19 @@ async function checkout() {
         return;
     }
 
+    const requestedByProduct = new Map();
+    cart.forEach(item => requestedByProduct.set(
+        item.productId,
+        (requestedByProduct.get(item.productId) || 0) + Number(item.quantity || 0)
+    ));
+    for (const [productId, requestedQuantity] of requestedByProduct) {
+        const product = products.find(p => p.id === productId);
+        if (!product || Number(product.stock) < requestedQuantity) {
+            appAlert(`Insufficient stock for ${product?.name || "one of the cart items"}. Please adjust the cart or inventory.`);
+            return;
+        }
+    }
+
     const subtotal = getCartSubtotal();
     const confirmed = await appConfirm(
         `Complete this transaction for ${customerName}?\n\n` +
@@ -1309,16 +1410,24 @@ async function checkout() {
             quantity: item.quantity,
             price: item.price,
             total: Math.round(item.total * 100) / 100,
-            payment: selectedPayment
+            payment: selectedPayment,
+            inventoryDeducted: true
         });
     });
 
+    cart.forEach(item => {
+        const product = products.find(p => p.id === item.productId);
+        if (product) product.stock = Math.max(0, Number(product.stock || 0) - Number(item.quantity || 0));
+    });
+    saveProducts();
     saveSales();
     cart = [];
     selectedPayment = "";
     document.getElementById("cashButton").classList.remove("selected");
     document.getElementById("gcashButton").classList.remove("selected");
     renderCart();
+    renderProductButtons();
+    renderProductSetup();
     refreshSummaries();
     appAlert("Checkout completed successfully.", "Sale Complete");
 }
@@ -1413,7 +1522,8 @@ function updateProductTally() {
     products.forEach(product => {
         tally.set(product.name, {
             quantity: 0,
-            total: 0
+            total: 0,
+            stock: Number(product.stock) || 0
         });
     });
 
@@ -1423,7 +1533,8 @@ function updateProductTally() {
         if (!tally.has(sale.product)) {
             tally.set(sale.product, {
                 quantity: 0,
-                total: 0
+                total: 0,
+                stock: 0
             });
         }
 
@@ -1435,7 +1546,7 @@ function updateProductTally() {
     let grandQuantity = 0;
     let grandSales = 0;
 
-    tally.forEach((item, product) => {
+    [...tally.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" })).forEach(([product, item]) => {
         grandQuantity += item.quantity;
         grandSales += item.total;
 
@@ -1444,6 +1555,7 @@ function updateProductTally() {
         row.innerHTML = `
             <td>${escapeHTML(product)}</td>
             <td>${item.quantity}</td>
+            <td>${item.stock}</td>
             <td>${money(item.total)}</td>
         `;
 
@@ -1456,6 +1568,7 @@ function updateProductTally() {
     totalRow.innerHTML = `
         <td>GRAND TOTAL</td>
         <td>${grandQuantity}</td>
+        <td>${getTotalInventory()}</td>
         <td>${money(grandSales)}</td>
     `;
 
@@ -1535,6 +1648,7 @@ function refreshSummaries() {
     updateSummary();
     updateProductTally();
     updatePaymentTally();
+    updateInventoryOverview();
 }
 
 /* ==================================================
@@ -1553,11 +1667,19 @@ async function deleteSale(transactionIndex) {
     );
     if (!confirmed) return;
 
+    transaction.items.forEach(item => {
+        if (!item.inventoryDeducted) return;
+        const product = products.find(p => p.id === item.productId) || products.find(p => p.name === item.product);
+        if (product) product.stock = (Number(product.stock) || 0) + (Number(item.quantity) || 0);
+    });
     sales = sales.filter((sale, index) => {
         const key = sale.transactionId || `legacy-${sale.id || index}`;
         return key !== transactionId;
     });
+    saveProducts();
     saveSales();
+    renderProductButtons();
+    renderProductSetup();
     refreshSummaries();
 }
 
@@ -1579,9 +1701,17 @@ async function clearSales() {
         return;
     }
 
+    sales.forEach(sale => {
+        if (!sale.inventoryDeducted) return;
+        const product = products.find(p => p.id === sale.productId) || products.find(p => p.name === sale.product);
+        if (product) product.stock = (Number(product.stock) || 0) + (Number(sale.quantity) || 0);
+    });
     sales = [];
 
+    saveProducts();
     saveSales();
+    renderProductButtons();
+    renderProductSetup();
     refreshSummaries();
 
     appAlert("All sales records have been cleared.");
@@ -1592,8 +1722,8 @@ async function clearSales() {
 ================================================== */
 
 function exportExcel() {
-    if (sales.length === 0) {
-        appAlert("There are no sales to export.");
+    if (sales.length === 0 && products.length === 0) {
+        appAlert("There are no sales or products to export.");
         return;
     }
 
@@ -1669,7 +1799,7 @@ function exportExcel() {
 
     const productData = [];
 
-    productNames.forEach(name => {
+    [...productNames].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })).forEach(name => {
         const matchingSales = sales.filter(
             sale => sale.product === name
         );
@@ -1687,6 +1817,7 @@ function exportExcel() {
         productData.push({
             "Product": name,
             "Items Sold": qty,
+            "Stock Remaining": Number(products.find(product => product.name === name)?.stock) || 0,
             "Total Sales": total
         });
     });
@@ -1694,6 +1825,7 @@ function exportExcel() {
     productData.push({
         "Product": "GRAND TOTAL",
         "Items Sold": totalItems,
+        "Stock Remaining": getTotalInventory(),
         "Total Sales": grandTotal
     });
 
@@ -1702,6 +1834,7 @@ function exportExcel() {
     productSheet["!cols"] = [
         { wch: 28 },
         { wch: 15 },
+        { wch: 18 },
         { wch: 18 }
     ];
 
@@ -1742,6 +1875,7 @@ function exportExcel() {
     const summaryData = [
         { "Metric": "TOTAL SALES", "Amount": grandTotal },
         { "Metric": "TOTAL ITEMS SOLD", "Amount": totalItems },
+        { "Metric": "CURRENT INVENTORY UNITS", "Amount": getTotalInventory() },
         { "Metric": "TOTAL TRANSACTIONS", "Amount": getTransactions().length },
         { "Metric": "CASH TOTAL", "Amount": cash.total },
         { "Metric": "GCASH TOTAL", "Amount": gcash.total },
@@ -1757,15 +1891,20 @@ function exportExcel() {
 
     /* WORKSHEET 5: CURRENT PRODUCT LIST */
 
-    const currentProducts = products.map(product => ({
-        "Product": product.name,
-        "Selling Price": product.price
-    }));
+    const currentProducts = [...products]
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+        .map(product => ({
+            "Product": product.name,
+            "Selling Price": product.price,
+            "Stock Quantity": Number(product.stock) || 0
+        }));
+    currentProducts.push({ "Product": "TOTAL INVENTORY", "Selling Price": "", "Stock Quantity": getTotalInventory() });
 
     const setupSheet = XLSX.utils.json_to_sheet(currentProducts);
 
     setupSheet["!cols"] = [
         { wch: 28 },
+        { wch: 18 },
         { wch: 18 }
     ];
 
@@ -1792,6 +1931,7 @@ function exportExcel() {
 ================================================== */
 
 function initializeApp() {
+    saveProducts();
     organizeViews();
     renderProductSetup();
     renderProductButtons();

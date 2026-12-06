@@ -1,4 +1,4 @@
-const CACHE_NAME = "bazaar-sales-mobile-v3";
+const CACHE_NAME = "bazaar-sales-mobile-v4";
 const APP_SHELL = [
   "./",
   "./index.html",

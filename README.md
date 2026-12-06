@@ -1,60 +1,77 @@
 # Bazaar Sales Mobile — installable offline app
 
-This edition adapts the Bazaar Sales system for phones and tablets. It uses a persistent left sidebar on larger screens and a slide-out side menu on narrow phone screens. It is an installable Progressive Web App (PWA), so users can add it to the home screen and open it in its own app-like window.
+This is the updated Bazaar Sales Progressive Web App (PWA). It uses a persistent left sidebar on larger screens and a slide-out side menu on narrow phone screens. It can be installed from an HTTPS website and used offline after its first successful load.
 
-## Features retained
+## Features
 
-- Product setup and editing
-- Product selection, quantities, cart, Cash and GCash checkout
-- Increase or decrease each cart line quantity directly with plus/minus controls; quantities cannot go below one (use Remove to delete a line)
-- Sales history, deleting individual sales, and clearing sales
-- Dashboard totals, product tally, and payment tally
-- Five-sheet Excel export
-- Local persistence between launches
-- Clean first run: no products and no sales are preloaded
+- Product setup with product name, selling price, and stock quantity
+- Product setup changes are staged and applied to the sales product list only after clicking **Update Inventory**
+- Alphabetically sorted product buttons in the New Sale screen, with each product's available stock shown beneath its name
+- Out-of-stock products are disabled
+- Cart with plus/minus quantity controls and stock limits
+- Cash and GCash checkout, with customer name requested at checkout
+- One Sales History record per transaction
+- Deleting a transaction restores the stock deducted by that transaction
+- Dashboard, sales summaries, product tally, and payment tally
+- Excel export with transaction-level Sales Records, product and payment tallies, summary, and alphabetically sorted current Product List including stock quantities
+- Local persistence on the device/browser; no cloud synchronization
+- Custom in-app prompts and confirmation dialogs
+
+## Inventory behavior
+
+- Enter or edit stock quantities in Product Setup.
+- Changes to product details and stock quantities are staged until **Update Inventory** is clicked.
+- Once applied, the New Sale product list refreshes and remains alphabetically sorted.
+- Checkout deducts the sold quantity from stock.
+- Cart quantities cannot exceed available stock.
+- Deleting a completed transaction restores the quantity deducted by that transaction.
+- Products carried over from an older version may need their physical stock quantities entered in Product Setup before selling.
 
 ## Offline behavior
 
-The app shell, styles, scripts, icons, and Excel library are cached by a service worker. After the app has been loaded once while online, it can be opened offline. All sales and product data stay in this browser's local storage on that device; there is no cloud sync. Export the Excel workbook regularly as a backup.
+The app shell, manifest, icons, and local Excel export library are cached by the service worker. After opening the deployed app once while online and allowing it to finish loading, it should be available offline. Sales and product data remain in the browser's local storage on that device. Export Excel backups regularly.
 
-**Important:** A PWA must be served from HTTPS (or localhost for development) to install and cache offline. You cannot install it just by opening `index.html` from a file manager. The first setup/deployment requires internet access, but day-to-day app use does not.
+A PWA must be served over HTTPS (or localhost for development). Opening `index.html` directly from a file manager does not enable service-worker installation or offline caching.
 
-## Offline Excel export
+## Publish / update on GitHub Pages
 
-The Excel workbook is written by a small local JavaScript component in `vendor/xlsx-offline.js`. It has no CDN or npm dependency, so no separate build step is required.
+1. Upload the **contents** of this folder to the root of the GitHub Pages repository, keeping the `vendor/` and `icons/` folders intact.
+2. Replace the existing `index.html`, `service-worker.js`, `manifest.webmanifest`, `README.md`, and the `vendor/` and `icons/` folders with the versions in this package.
+3. Commit the changes and wait for GitHub Pages deployment to finish.
+4. Open the site while online. The service worker cache has been advanced to `bazaar-sales-mobile-v4` so existing installations can fetch the updated app shell.
 
-## Publish it so your phone can install it
-
-Upload the **contents** of this folder (including the `vendor/` folder) to a static HTTPS host such as GitHub Pages or Netlify. Keep the folder structure intact. Then open the published HTTPS URL on the phone.
+## Install
 
 ### Android
 
-1. Open the app URL in Chrome.
-2. Open the browser menu and choose **Install app** or **Add to Home screen**.
-3. Confirm. Launch Bazaar Sales from the home screen.
-4. Open it once while online so the offline cache is populated; then test it in airplane mode.
+1. Open the GitHub Pages HTTPS URL in Chrome.
+2. Choose **Install app** or **Add to Home screen** from the browser menu.
+3. Launch Bazaar Sales from the home screen.
 
 ### iPhone / iPad
 
-1. Open the app URL in Safari.
+1. Open the GitHub Pages HTTPS URL in Safari.
 2. Tap **Share** → **Add to Home Screen**.
-3. Confirm and launch from the home screen.
-4. Keep the app open until its first load completes, then test offline.
+3. Launch Bazaar Sales from the home screen.
+
+## Storage and backup
+
+Data is stored locally in the browser profile on each device. It is not automatically shared between devices or users. Clearing browser/site data may erase records. Export the Excel workbook regularly and keep the backups somewhere safe.
 
 ## Local preview
 
-Run a static web server in this folder and open its localhost URL. For example, with Python installed:
+With Python installed, run this command from this folder:
 
 ```sh
 python -m http.server 8080
 ```
 
-Then visit `http://localhost:8080` on that computer. Localhost is treated as a secure context for service workers.
+Then open `http://localhost:8080`.
 
-## Storage notes
+## Package contents
 
-This mobile PWA uses new storage keys (`bazaarSalesMobileProductsV1` and `bazaarSalesMobileSalesV1`), so it starts with an empty product list and no sales and does not reuse the prior desktop/browser data. Browser site-data clearing can erase the records. Keep regular Excel exports. If you publish an updated version, change `CACHE_NAME` in `service-worker.js` so installed clients fetch the new app files. The current package uses `bazaar-sales-mobile-v3` to refresh the cache for the cart quantity controls.
-
-## Scope / packaging note
-
-This is an installable PWA package, not a signed Android APK. It is the simplest cross-platform installation path for Android and iPhone without requiring app-store publication. If you specifically need an APK file, that requires an additional Android wrapper/build step and signing/distribution decisions.
+- `index.html` — application interface and behavior
+- `service-worker.js` — offline cache and update management
+- `manifest.webmanifest` — installable app metadata
+- `vendor/xlsx-offline.js` — local Excel workbook writer
+- `icons/` — app icons
